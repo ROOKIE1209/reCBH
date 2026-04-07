@@ -1,0 +1,82 @@
+import requests
+from bs4 import BeautifulSoup as bs
+import pandas as pd
+from datetime import datetime
+import json
+import os
+
+url = "https://school.cbe.go.kr/chungbukgo-h/M01030602/" #학교 주소
+
+def Meal():
+    today = datetime.today() #오늘 날짜 불러오기
+    today_str = today.strftime("%Y%m%d") #날짜 텍스트로 저장 
+
+    day_map = {
+        "Monday": "월요일", "Tuesday": "화요일", "Wednesday": "수요일",
+        "Thursday": "목요일", "Friday": "금요일", "Saturday": "토요일", "Sunday": "일요일"
+    }
+    today_date = today.strftime("%m월 %d일 ") + day_map[today.strftime("%A")]
+
+    cache_file = f"급식_{today_date}.json" #급식 정보를 담아둘 캐시 파일 생성
+    #캐시 파일 있으면 바로 불러오기
+    if os.path.exists(cache_file):
+        print("캐시에서 불러옴")
+        with open(cache_file, "r", encoding="utf-8") as f:
+            meals = json.load(f)
+
+    #캐시 파일이 없으면 홈페이지에서 크롤링해서 급식표 가져오기
+    else:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        } #그냥 requests로 가면 봇으로 인식해서 차단될 수 있으므로 브라우저로 속여서 들어가기
+
+        response = requests.get(url, headers=headers) #학교 HTML 정보 가져오기
+        response.encoding = "utf-8" #한글 안깨지게
+        soup = bs(response.text, "html.parser") #가져온 HTML 정보를 분석 가능한 형태로 변환
+
+        meals = {"중식☀️": [], "석식🌙": []} #급식 정보
+        meal_type = {"중식": "중식☀️", "석식": "석식🌙"} #HTML에서 가져온 급식 정보들을 각각 이어주기
+
+        today_td = soup.find("td", class_="tch-cur") #tch-cur 클래스에 오늘 급식 정보가 담겨 있어 가져오고 저장
+        if not today_td: #tch-cur 클래스가 없으면 아래 출력
+            print("오늘 날짜의 급식 정보를 찾을 수 없습니다.")
+            return None
+
+        for dt in today_td.find_all("dt"): #dt 태그안에 중식인지 석식인지 써있음
+            title = dt.get_text(strip=True) #"중식", "석식" 텍스트 가져오기
+            current_meal = meal_type.get(title) #meal_type 딕셔너리 안에서 중식☀️, 석식🌙으로 변환
+
+            if current_meal: 
+                dd = dt.find_next_sibling("dd") #dt 아래 태그인 dd(안에 급식 정보 있음) 태그 찾기
+                if dd:
+                    for li in dd.find_all("li"): #dd 태그안에 li라는 태그에 급식이 하나씩 써있음
+                        item = li.get_text(strip=True) #li태그에 있는 급식 텍스트로 가져오기(ex:"쌀밥")
+                        if item:
+                            meals[current_meal].append(item) #가져온 급식을 meals에 저장
+
+        if not any(meals.values()): #급식이 없으면 아래 출력
+            print("급식 정보를 가져오지 못했습니다.")
+            return None
+
+        #크롤링한 데이터(급식 정보)를 캐시 파일에 저장
+        with open(cache_file, "w", encoding="utf-8") as f:
+            json.dump(meals, f, ensure_ascii=False)
+        print("홈페이지에서 새로 불러옴")
+
+    max_len = max(len(v) for v in meals.values()) #중식, 석식 중 메뉴 수가 가장 많은 것을 기준으로 길이 통일
+    for key in meals:
+        while len(meals[key]) < max_len: #짧은 리스트는 빈칸으로 채워서 길이 맞추기
+            meals[key].append("")
+
+    df = pd.DataFrame(meals) #meals에 써져있는 급식을 표로 변환
+    df = df[(df != "").any(axis=1)].reset_index(drop=True) #모든 열이 빈칸이 행 제거 
+    df.index += 1 #인덱스 1부터 시작
+    #결과 출력
+    print(f"\n{today_date} 급식표")
+    print("=" * 80)
+    print(df.to_string())
+    print("=" * 80)
+
+    return df
+
+df = Meal()
